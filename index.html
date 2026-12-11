@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>InvoiceChaser — Get paid without the awkward emails</title>
+<meta name="description" content="Track unpaid invoices and generate polite, escalating payment reminders in one click. Built for freelancers.">
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --ink:#1b1b1b; --muted:#6b6b6b; --line:#e4e4e0; --accent:#2f6f4f; --warn:#b5482b; --ok:#2f6f4f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:24px 20px 8px; max-width:960px; margin:0 auto; }
+  h1 { margin:0; font-size:1.6rem; }
+  header p { margin:4px 0 0; color:var(--muted); }
+  main { max-width:960px; margin:0 auto; padding:12px 20px 60px; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:16px 0; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .stat small { color:var(--muted); display:block; }
+  .stat strong { font-size:1.35rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  form.add { display:grid; grid-template-columns:2fr 1fr 1fr 1fr auto; gap:8px; align-items:end; }
+  label { font-size:.8rem; color:var(--muted); display:flex; flex-direction:column; gap:4px; }
+  input, select, textarea { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; color:var(--ink); }
+  button { font:inherit; padding:8px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; color:var(--ink); }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button:hover { filter:brightness(.97); }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  th, td { text-align:left; padding:10px; border-bottom:1px solid var(--line); font-size:.95rem; vertical-align:middle; }
+  th { font-size:.75rem; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); background:#fafaf8; }
+  tr:last-child td { border-bottom:none; }
+  .tag { display:inline-block; padding:2px 8px; border-radius:999px; font-size:.75rem; font-weight:600; }
+  .tag.overdue { background:#f8e3dc; color:var(--warn); }
+  .tag.due { background:#e8f0eb; color:var(--ok); }
+  .tag.paid { background:#e5e5e5; color:#444; }
+  .actions { display:flex; gap:6px; flex-wrap:wrap; }
+  .empty { text-align:center; color:var(--muted); padding:30px; }
+  dialog { border:none; border-radius:12px; padding:0; width:min(640px,92vw); box-shadow:0 10px 40px rgba(0,0,0,.2); }
+  dialog::backdrop { background:rgba(0,0,0,.35); }
+  .dlg { padding:20px; display:flex; flex-direction:column; gap:10px; }
+  .dlg textarea { min-height:260px; font-family:ui-monospace, Menlo, monospace; font-size:.88rem; }
+  .row { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; }
+  .stage { display:flex; gap:6px; flex-wrap:wrap; }
+  .pro { margin-top:24px; font-size:.85rem; color:var(--muted); }
+  @media (max-width:720px) {
+    form.add { grid-template-columns:1fr 1fr; }
+    .stats { grid-template-columns:1fr; }
+    table, thead, tbody, tr, td, th { display:block; }
+    thead { display:none; }
+    tr { border-bottom:1px solid var(--line); padding:8px 0; }
+    td { border:none; padding:4px 10px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>InvoiceChaser</h1>
+  <p>Track who owes you, and send the right reminder at the right time — without writing it from scratch.</p>
+</header>
+
+<main>
+  <section class="stats">
+    <div class="stat"><small>Outstanding</small><strong id="s-outstanding">$0</strong></div>
+    <div class="stat"><small>Overdue</small><strong id="s-overdue">$0</strong></div>
+    <div class="stat"><small>Invoices open</small><strong id="s-count">0</strong></div>
+  </section>
+
+  <section class="card">
+    <form class="add" id="add-form">
+      <label>Client<input name="client" required placeholder="Acme Studio"></label>
+      <label>Invoice #<input name="number" required placeholder="INV-1042"></label>
+      <label>Amount<input name="amount" type="number" step="0.01" min="0" required placeholder="1500"></label>
+      <label>Due date<input name="due" type="date" required></label>
+      <button class="primary" type="submit">Add</button>
+    </form>
+  </section>
+
+  <table id="table">
+    <thead><tr><th>Client</th><th>Invoice</th><th>Amount</th><th>Due</th><th>Status</th><th></th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div id="empty" class="empty" hidden>No open invoices. Add one above to start tracking.</div>
+
+  <p class="pro">Your data stays in this browser (localStorage). Nothing is sent to a server.</p>
+</main>
+
+<dialog id="dlg">
+  <div class="dlg">
+    <strong id="dlg-title">Reminder</strong>
+    <div class="stage">
+      <button data-stage="friendly">Friendly</button>
+      <button data-stage="firm">Firm</button>
+      <button data-stage="final">Final notice</button>
+    </div>
+    <label>Subject<input id="dlg-subject"></label>
+    <label>Message<textarea id="dlg-body"></textarea></label>
+    <div class="row">
+      <button id="dlg-paid">Mark as paid</button>
+      <button id="dlg-copy" class="primary">Copy email</button>
+      <button id="dlg-close">Close</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  const KEY = 'invoicechaser.v1';
+  let invoices = load();
+  let activeId = null;
+
+  function load() {
+    try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+  }
+  function save() { localStorage.setItem(KEY, JSON.stringify(invoices)); }
+
+  const fmt = n => new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n);
+  const today = () => { const d = new Date(); d.setHours(0,0,0,0); return d; };
+  const daysOverdue = inv => Math.floor((today() - new Date(inv.due + 'T00:00:00')) / 86400000);
+
+  function status(inv) {
+    if (inv.paid) return { cls: 'paid', label: 'Paid' };
+    const d = daysOverdue(inv);
+    if (d > 0) return { cls: 'overdue', label: d + ' days overdue' };
+    if (d === 0) return { cls: 'due', label: 'Due today' };
+    return { cls: 'due', label: 'Due in ' + (-d) + ' days' };
+  }
+
+  function render() {
+    const open = invoices.filter(i => !i.paid);
+    const overdue = open.filter(i => daysOverdue(i) > 0);
+    document.getElementById('s-outstanding').textContent = fmt(open.reduce((s, i) => s + +i.amount, 0));
+    document.getElementById('s-overdue').textContent = fmt(overdue.reduce((s, i) => s + +i.amount, 0));
+    document.getElementById('s-count').textContent = open.length;
+
+    const sorted = [...invoices].sort((a, b) => (a.paid - b.paid) || (new Date(a.due) - new Date(b.due)));
+    const rows = document.getElementById('rows');
+    rows.innerHTML = '';
+    sorted.forEach(inv => {
+      const st = status(inv);
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td></td><td></td><td>${fmt(+inv.amount)}</td><td>${inv.due}</td>
+        <td><span class="tag ${st.cls}">${st.label}</span></td>
+        <td class="actions"></td>`;
+      tr.children[0].textContent = inv.client;
+      tr.children[1].textContent = inv.number;
+      const actions = tr.querySelector('.actions');
+      if (!inv.paid) {
+        const b = document.createElement('button');
+        b.textContent = 'Draft reminder';
+        b.onclick = () => openDialog(inv.id);
+        actions.appendChild(b);
+      }
+      const del = document.createElement('button');
+      del.textContent = inv.paid ? 'Delete' : '✓ Paid';
+      del.onclick = () => {
+        if (inv.paid) invoices = invoices.filter(i => i.id !== inv.id);
+        else inv.paid = true;
+        save(); render();
+      };
+      actions.appendChild(del);
+      rows.appendChild(tr);
+    });
+    document.getElementById('empty').hidden = invoices.length > 0;
+  }
+
+  const TEMPLATES = {
+    friendly: inv => ({
+      subject: `Quick reminder: invoice ${inv.number}`,
+      body: `Hi ${inv.client},\n\nJust a friendly reminder that invoice ${inv.number} for ${fmt(+inv.amount)} was due on ${inv.due}. If it's already on its way, please ignore this note — and thanks again for working together.\n\nBest regards`
+    }),
+    firm: inv => ({
+      subject: `Invoice ${inv.number} is now overdue`,
+      body: `Hi ${inv.client},\n\nI'm following up on invoice ${inv.number} for ${fmt(+inv.amount)}, which was due on ${inv.due} and is now ${daysOverdue(inv)} days overdue. Could you let me know when payment will be made?\n\nThanks,`
+    }),
+    final: inv => ({
+      subject: `Final notice: invoice ${inv.number}`,
+      body: `Hi ${inv.client},\n\nThis is my final reminder regarding invoice ${inv.number} for ${fmt(+inv.amount)}, now ${daysOverdue(inv)} days overdue. Please arrange payment within 7 days. If there's an issue with the invoice, reply today so we can resolve it.\n\nRegards,`
+    })
+  };
+
+  function suggestStage(inv) {
+    const d = daysOverdue(inv);
+    if (d >= 21) return 'final';
+    if (d >= 7) return 'firm';
+    return 'friendly';
+  }
+
+  function fillStage(stage) {
+    const inv = invoices.find(i => i.id === activeId);
+    if (!inv) return;
+    const t = TEMPLATES[stage](inv);
+    document.getElementById('dlg-subject').value = t.subject;
+    document.getElementById('dlg-body').value = t.body;
+    document.querySelectorAll('[data-stage]').forEach(b => b.classList.toggle('primary', b.dataset.stage === stage));
+  }
+
+  function openDialog(id) {
+    activeId = id;
+    const inv = invoices.find(i => i.id === id);
+    document.getElementById('dlg-title').textContent = `${inv.client} — ${inv.number}`;
+    fillStage(suggestStage(inv));
+    document.getElementById('dlg').showModal();
+  }
+
+  document.querySelectorAll('[data-stage]').forEach(b => b.onclick = () => fillStage(b.dataset.stage));
+  document.getElementById('dlg-close').onclick = () => document.getElementById('dlg').close();
+  document.getElementById('dlg-paid').onclick = () => {
+    const inv = invoices.find(i => i.id === activeId);
+    if (inv) { inv.paid = true; save(); render(); }
+    document.getElementById('dlg').close();
+  };
+  document.getElementById('dlg-copy').onclick = async () => {
+    const text = document.getElementById('dlg-subject').value + '\n\n' + document.getElementById('dlg-body').value;
+    try { await navigator.clipboard.writeText(text); document.getElementById('dlg-copy').textContent = 'Copied ✓'; }
+    catch { alert('Copy failed — select the text and copy it manually.'); }
+    setTimeout(() => document.getElementById('dlg-copy').textContent = 'Copy email', 1500);
+  };
+
+  document.getElementById('add-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    invoices.push({
+      id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()),
+      client: String(f.get('client')).trim(),
+      number: String(f.get('number')).trim(),
+      amount: Number(f.get('amount')),
+      due: String(f.get('due')),
+      paid: false
+    });
+    save(); render(); e.target.reset();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
